@@ -51,3 +51,16 @@ def test_tickers_with_quality_errors_are_excluded(data_dir):
     assert data.tickers == ["SPY", "GOOD"]
     assert data.excluded == {"BAD": "split_jump"}
     assert load_market_data(["GOOD", "BAD"], start="2024-01-01", exclude_quality_errors=False).tickers == ["SPY", "GOOD", "BAD"]
+
+
+def test_monthly_macro_hidden_until_published():
+    """Monthly FRED series are dated the 1st of the month they describe but
+    published weeks later (Nov 2024 unemployment came out Dec 6). A value dated
+    M-01 must not be visible before M-01 + 1 month + 20 days."""
+    days = pd.bdate_range("2024-10-01", "2025-01-31")
+    px = pd.DataFrame({"SPY": 1.0}, index=days)
+    macro = pd.DataFrame({"UNRATE": [4.1, 4.2]}, index=pd.DatetimeIndex(["2024-10-01", "2024-11-01"]))
+    data = MarketData.from_panels(px, px, px, px, px, macro)
+    assert np.isnan(data.macro.loc["2024-11-04", "UNRATE"])  # Oct value not out yet
+    assert data.macro.loc["2024-12-06", "UNRATE"] == 4.1  # Oct value (published ~Nov) visible
+    assert data.macro.loc["2024-12-24", "UNRATE"] == 4.2  # Nov value known Sat Dec 21 -> visible next trading day+1

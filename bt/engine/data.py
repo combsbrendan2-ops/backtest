@@ -4,15 +4,16 @@ Prices are "wide" tables: one row per trading day, one column per ticker.
 All prices are total-return adjusted (dividends reinvested).
 
 Macro (FRED) series are shifted by one trading day, so a value published on
-day t is first visible on day t+1. That is a cheap guard against using data
-before it was actually released.
+day t is first visible on day t+1. Monthly series (CPI, unemployment, Fed
+Funds) are dated the 1st of the month they describe but published weeks
+later, so they are first re-dated to an estimated release date.
 """
 from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
 
-from bt.config import BENCHMARK, FRED_SERIES, PRICE_START
+from bt.config import BENCHMARK, FRED_SERIES, MONTHLY_MACRO, MONTHLY_RELEASE_LAG, PRICE_START
 from bt.data import fred, prices, store, universe
 
 
@@ -29,7 +30,11 @@ class MarketData:
     @classmethod
     def from_panels(cls, open_, high, low, close, volume, raw_macro: pd.DataFrame) -> "MarketData":
         """Build from price panels plus *un-lagged* macro data (aligned here)."""
-        macro = raw_macro.reindex(close.index.union(raw_macro.index)).ffill().reindex(close.index)
+        columns = {name: _as_released(name, raw_macro[name].dropna()) for name in raw_macro.columns}
+        macro = pd.DataFrame(index=close.index)
+        for name, series in columns.items():
+            # Carry each value forward until the next one, on the trading calendar.
+            macro[name] = series.reindex(close.index.union(series.index)).ffill().reindex(close.index)
         return cls(open_, high, low, close, volume, macro.shift(1))
 
     @property
@@ -44,6 +49,15 @@ class MarketData:
         """A copy containing only rows dated on or before `ts` (no future data)."""
         ts = pd.Timestamp(ts)
         return MarketData(*(df.loc[:ts] for df in _panels(self)), excluded=self.excluded)
+
+
+def _as_released(name: str, series: pd.Series) -> pd.Series:
+    """Re-date a monthly series from 'month described' to 'estimated release day'."""
+    if name not in MONTHLY_MACRO:
+        return series
+    released = series.copy()
+    released.index = series.index + pd.DateOffset(**MONTHLY_RELEASE_LAG)
+    return released
 
 
 def _panels(data: "MarketData") -> tuple:

@@ -46,3 +46,9 @@ FRED_SERIES = {
     "VIXCLS": "VIX volatility index",
     "BAMLH0A0HYM2": "High-yield credit spread (%)",
 }
+
+# Monthly series are dated the 1st of the month they describe but published
+# weeks later (e.g. November unemployment comes out in early December).
+# We treat a value dated M-01 as known only from M-01 + MONTHLY_RELEASE_LAG.
+MONTHLY_MACRO = {"FEDFUNDS", "CPIAUCSL", "UNRATE"}
+MONTHLY_RELEASE_LAG = {"months": 1, "days": 20}
