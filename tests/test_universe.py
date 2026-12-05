@@ -19,7 +19,13 @@ NDX_HTML = _table("Year", ["2020", "2021"]) + _table("Ticker", NDX_NAMES)
 
 
 def fake_fetch(url: str) -> str:
-    return SP500_HTML if "S%26P" in url else NDX_HTML
+    """Serve the two real Wikipedia URLs; anything else is a bug."""
+    pages = {
+        "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies": SP500_HTML,
+        # Constituents live on their own page (moved off the main Nasdaq-100 page).
+        "https://en.wikipedia.org/wiki/List_of_NASDAQ-100_companies": NDX_HTML,
+    }
+    return pages[url]
 
 
 def test_normalize_dot_ticker():
@@ -53,3 +59,11 @@ def test_build_universe_raises_if_list_too_small(data_dir):
 
     with pytest.raises(ValueError):
         universe.build_universe(fetch_html=tiny_fetch)
+
+
+@pytest.mark.live
+def test_build_universe_live(data_dir):
+    """Real Wikipedia pages still parse (catches layout changes)."""
+    df = universe.build_universe()
+    print(f"universe: {len(df)} tickers, S&P {df.in_sp500.sum()}, NDX {df.in_ndx.sum()}")
+    assert df["in_sp500"].sum() >= 400 and df["in_ndx"].sum() >= 90

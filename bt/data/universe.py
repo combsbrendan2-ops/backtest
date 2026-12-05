@@ -17,7 +17,7 @@ from bt.config import EXTRA_TICKERS, SECTOR_ETFS
 from bt.data import store
 
 SP500_URL = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
-NDX_URL = "https://en.wikipedia.org/wiki/Nasdaq-100"
+NDX_URL = "https://en.wikipedia.org/wiki/List_of_NASDAQ-100_companies"
 
 # If a page returns fewer names than this, its layout probably changed and we
 # would rather fail loudly than silently research a tiny universe.
