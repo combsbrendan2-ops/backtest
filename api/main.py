@@ -191,7 +191,7 @@ def results():
     """The frozen strategy's out-of-sample report, once it has been run."""
     if not RESULTS_FILE.exists():
         raise HTTPException(404, "No out-of-sample results yet: the strategy has not been frozen and tested.")
-    return json.loads(RESULTS_FILE.read_text())
+    return clean(json.loads(RESULTS_FILE.read_text()))
 
 
 @app.get("/api/data-status")

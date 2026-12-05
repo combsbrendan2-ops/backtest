@@ -6,7 +6,7 @@ import { COLORS } from "@/lib/chart";
 import { num, pct } from "@/lib/format";
 import LineChart from "@/components/LineChart";
 import MetricsTable from "@/components/MetricsTable";
-import { Skeleton } from "@/components/States";
+import { ErrorNotice, Skeleton } from "@/components/States";
 
 type Results = {
   strategy: string; description: string; params: Record<string, number>;
@@ -33,6 +33,8 @@ export default function ResultsPage() {
   const { data, error, loading } = useApi<Results>("/api/results");
 
   if (loading) return <div className="page"><Skeleton height={500} /></div>;
+  // A 404 means "not run yet"; anything else is a real error and is shown as one.
+  if (error && !error.startsWith("No out-of-sample results")) return <div className="page"><ErrorNotice message={error} /></div>;
   if (error || !data) {
     return (
       <div className="page">

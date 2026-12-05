@@ -64,3 +64,14 @@ def test_results_missing_is_404():
     with pytest.raises(HTTPException) as e:
         main.results()
     assert e.value.status_code == 404
+
+
+def test_results_with_nan_values_are_served_as_null(monkeypatch, tmp_path):
+    """The OOS report contains NaN (e.g. SPY has no turnover); JSON has no NaN."""
+    f = tmp_path / "oos.json"
+    f.write_text('{"metrics": {"benchmark": {"annual_turnover": NaN}}}')
+    monkeypatch.setattr(main, "RESULTS_FILE", f)
+    import json
+    out = main.results()
+    json.dumps(out, allow_nan=False)  # must not raise
+    assert out["metrics"]["benchmark"]["annual_turnover"] is None
