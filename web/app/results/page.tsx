@@ -20,6 +20,7 @@ type Results = {
     costs: { label: string; total_bps: number; cagr: number | null; sharpe: number | null }[];
   };
   verdict: string; limitations: string[];
+  reruns: number;
 };
 
 const STEPS = [
@@ -68,6 +69,12 @@ export default function ResultsPage() {
         <span className="badge">Run once · not re-tuned</span>
       </div>
 
+      {data.reruns > 0 && (
+        <div className="notice" style={{ marginBottom: 16 }}>
+          The test was re-run {data.reruns} more time(s) after this. Shown here is the <strong>first</strong> run, which is
+          the one that counts; re-runs are saved separately in <span className="mono">research/results/</span>.
+        </div>
+      )}
       <div className="notice" style={{ marginBottom: 16, fontSize: 14 }}><strong>Verdict.</strong> {data.verdict}</div>
 
       <div className="grid">

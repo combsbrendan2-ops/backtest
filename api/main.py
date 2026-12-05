@@ -145,24 +145,63 @@ class BacktestRequest(BaseModel):
     max_gross: float = 2.0
 
 
+def _parse_date(text: str, name: str) -> pd.Timestamp:
+    try:
+        return pd.Timestamp(text)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(400, f"{name} is not a valid date: {text!r} (use YYYY-MM-DD)") from exc
+
+
+def _check_params(defaults: dict, given: dict) -> dict:
+    """Only known parameters, with the same kind of value as the default."""
+    checked = {}
+    for name, value in given.items():
+        if name not in defaults:
+            raise HTTPException(400, f"Unknown parameter {name!r}. This strategy takes: {', '.join(defaults)}.")
+        default = defaults[name]
+        is_number = isinstance(value, int | float) and not isinstance(value, bool)
+        if isinstance(default, int | float) and not isinstance(default, bool):
+            if not is_number:
+                raise HTTPException(400, f"Parameter {name!r} must be a number, got {value!r}.")
+            if isinstance(default, int):
+                if float(value) != int(value):
+                    raise HTTPException(400, f"Parameter {name!r} must be a whole number, got {value!r}.")
+                value = int(value)
+        elif type(value) is not type(default):
+            raise HTTPException(400, f"Parameter {name!r} must be a {type(default).__name__}, got {value!r}.")
+        checked[name] = value
+    return checked
+
+
 @app.post("/api/backtest")
 def backtest(req: BacktestRequest):
     """Run a strategy on the TRAIN window only. The test period is off-limits here."""
-    if pd.Timestamp(req.end) > pd.Timestamp(TRAIN_END):
-        raise HTTPException(400, f"End date must be on or before {TRAIN_END}: the test period is only "
-                                 "run once, by the frozen-strategy script.")
     try:
         module = strategies.get(req.strategy)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
+    start, end = _parse_date(req.start, "start"), _parse_date(req.end, "end")
+    if end > pd.Timestamp(TRAIN_END):
+        raise HTTPException(400, f"End date must be on or before {TRAIN_END}: the test period is only "
+                                 "run once, by the frozen-strategy script.")
+    if start > end:
+        raise HTTPException(400, "Start date must be before the end date.")
     if req.freq not in ("D", "W", "M"):
         raise HTTPException(400, "freq must be D, W or M")
+    # Negative costs would show fake profits; a gross cap <= 0 would flip or erase positions.
+    if min(req.commission_bps, req.slippage_bps, req.borrow_annual) < 0:
+        raise HTTPException(400, "Costs cannot be negative.")
+    if req.max_gross <= 0:
+        raise HTTPException(400, "max_gross must be greater than 0.")
+    params = {**module.PARAMS, **_check_params(module.PARAMS, req.params)}
 
     data = get_data()
-    params = {**module.PARAMS, **req.params}
     costs = Costs(req.commission_bps, req.slippage_bps, req.borrow_annual)
-    res = run_backtest(data, module.weights, params, start=req.start, end=req.end,
-                       freq=req.freq, costs=costs, max_gross=req.max_gross)
+    try:
+        res = run_backtest(data, module.weights, params, start=start, end=end,
+                           freq=req.freq, costs=costs, max_gross=req.max_gross)
+    except ValueError as exc:  # e.g. no trading days in the window
+        raise HTTPException(400, str(exc)) from exc
     bench = benchmark_returns(data, res.returns.index)
     rf = risk_free_daily(data, res.returns.index)
     bench_equity = (1 + bench).cumprod()
@@ -191,7 +230,9 @@ def results():
     """The frozen strategy's out-of-sample report, once it has been run."""
     if not RESULTS_FILE.exists():
         raise HTTPException(404, "No out-of-sample results yet: the strategy has not been frozen and tested.")
-    return clean(json.loads(RESULTS_FILE.read_text()))
+    report = json.loads(RESULTS_FILE.read_text())  # always the FIRST run
+    report["reruns"] = len(list(RESULTS_FILE.parent.glob("oos_rerun_*.json")))
+    return clean(report)
 
 
 @app.get("/api/data-status")

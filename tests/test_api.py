@@ -75,3 +75,27 @@ def test_results_with_nan_values_are_served_as_null(monkeypatch, tmp_path):
     out = main.results()
     json.dumps(out, allow_nan=False)  # must not raise
     assert out["metrics"]["benchmark"]["annual_turnover"] is None
+
+
+@pytest.mark.parametrize("patch", [
+    {"start": "2016-06-01", "end": "2015-06-01"},   # start after end
+    {"end": "garbage"},                            # unparseable date
+    {"commission_bps": -5},                        # negative costs = fake gains
+    {"max_gross": 0},                              # no exposure / flips sign
+    {"params": {"sma_days": "x"}},                 # wrong parameter type
+    {"params": {"nope": 3}},                       # unknown parameter
+])
+def test_backtest_rejects_bad_input_with_400(patch):
+    req = main.BacktestRequest(**{"strategy": "trend_filter", "start": "2015-03-01", "end": "2016-12-30", **patch})
+    with pytest.raises(HTTPException) as e:
+        main.backtest(req)
+    assert e.value.status_code == 400
+
+
+def test_results_report_how_many_reruns_exist(monkeypatch, tmp_path):
+    f = tmp_path / "oos.json"
+    f.write_text('{"verdict": "first"}')
+    (tmp_path / "oos_rerun_20260101T000000.json").write_text('{"verdict": "second"}')
+    monkeypatch.setattr(main, "RESULTS_FILE", f)
+    out = main.results()
+    assert out["verdict"] == "first" and out["reruns"] == 1
