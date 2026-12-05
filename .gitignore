@@ -6,3 +6,4 @@ node_modules/
 .venv/
 .superpowers/
 *.tsbuildinfo
+web/next-env.d.ts
