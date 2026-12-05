@@ -5,7 +5,8 @@ Usage:
     python scripts/pull_data.py --refresh        # ignore the cache, re-download all
     python scripts/pull_data.py --tickers AAPL,MSFT   # quick run on a few tickers
 
-Exit code is 1 if SPY failed or any data-quality ERROR was found.
+Stops with an error if SPY (the benchmark) fails. Tickers with data-quality
+ERRORS are reported here and automatically left out of backtests.
 """
 import argparse
 import sys
@@ -44,7 +45,9 @@ def main() -> int:
         print("\nErrors:")
         print(errors.to_string(index=False))
     print(f"\nFull reports: {store.path_for('pull_report').with_suffix('.csv')} and quality_report.parquet")
-    return 1 if len(errors) else 0
+    if len(errors):
+        print("Tickers with errors are excluded from backtests automatically (see the Data page).")
+    return 0
 
 
 if __name__ == "__main__":
