@@ -71,7 +71,11 @@ backtest/
    once with data cut off at *t*, and once with every row after *t* replaced by garbage. If the
    weights on day *t* change, the test fails. A deliberately cheating strategy (buys what goes up
    tomorrow) is in the suite to prove the check works.
-4. Macro (FRED) values are lagged one day before strategies can see them.
+4. Macro (FRED) values are lagged one day before strategies can see them. Monthly series (CPI, unemployment,
+   Fed Funds) are dated by the month they describe, so they are first moved to an estimated release date
+   (1 month + 20 days later): November's unemployment rate is not visible until late December.
+5. A day with a missing price never erases a move: positions are valued at the last known close, so a
+   stock that falls 50% across a gap in the data costs the portfolio that 50% when trading resumes.
 
 Costs: 5 bps commission + 5 bps slippage per dollar traded (one way), 0.5%/yr borrow fee on shorts,
 gross exposure capped at 200%. Everything is a parameter. Running 100% SPY through the engine with no
@@ -101,8 +105,8 @@ automatically include it. It then appears in the Backtest Lab.
 |---|---|---|
 | 1. Train | edit `research/candidate.json`, run `python research/train.py` (or use the Lab) | Metrics on 2010–2024 only. The Lab's API refuses any end date after 2024-12-31. |
 | 2. Robustness | `python research/robustness.py` | Each parameter at 0.5×–1.5×; costs at 1×, 2×, 5×. Train window only. |
-| 3. Freeze | `python research/freeze.py`, then commit `research/frozen/freeze.json` | Saves the parameters, train metrics, robustness results and SHA-256 fingerprints of the strategy and engine code. Refuses to overwrite. |
-| 4. Test once | `python research/test_oos.py` | Refuses unless the freeze is committed and no fingerprinted file changed. Runs 2025-01-01 → latest, writes `research/results/oos.json` (the Results page), and logs every run to `research/frozen/run_log.csv`. |
+| 3. Freeze | `python research/freeze.py`, then commit `research/frozen/freeze.json` | Saves the parameters, train metrics, robustness results, the exact ticker list, and SHA-256 fingerprints of every file that can change a result (strategy, engine, config, data adjustment and quality rules, universe, protocol). Refuses to overwrite. |
+| 4. Test once | `python research/test_oos.py` | Refuses unless the freeze and every fingerprinted file are committed and unchanged, and the universe is the same. Runs 2025-01-01 → latest, writes `research/results/oos.json` (the Results page), and logs every run to `research/frozen/run_log.csv`. A re-run never overwrites the first result; it is saved as `oos_rerun_<time>.json` and counted on the Results page. |
 
 ## Results
 
@@ -149,14 +153,14 @@ recorded its 2011 TripAdvisor spin-off and reverse split without adjusting the e
 - **Regime dependence.** 2010–2024 was mostly a strong bull market.
 - **Yahoo data is unofficial.** It can break, rate-limit, or contain errors (see the findings above).
 - **Fundamentals are a current snapshot**, never used in backtests (that would be lookahead).
-- **FRED data is revised.** We use today's values, not what was known at the time (lagged one day as a partial guard).
+- **FRED data is revised.** We use today's values, not what was known at the time. Release dates for monthly series are estimated (1 month + 20 days), not exact.
 - **Costs are flat estimates.** Execution assumes fills at the next open with no market impact.
 - **Quality exclusions use the full history**, a small form of hindsight.
 
 ## Tests
 
 ```bash
-pytest                           # 90+ offline tests: data layer, engine math, no-lookahead, research, API
+pytest                           # 100+ offline tests: data layer, engine math, no-lookahead, research, API
 pytest -m live                   # also checks real Yahoo and Wikipedia data
 cd web && npm test               # indicator math (SMA, EMA, RSI, MACD, Bollinger)
 cd web && npm run typecheck
