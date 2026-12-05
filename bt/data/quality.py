@@ -12,9 +12,13 @@ import pandas as pd
 
 from bt.config import BENCHMARK
 from bt.data import store
+from bt.data.prices import add_adjusted
 
 JUMP_THRESHOLD = 0.40  # a one-day move bigger than 40% gets flagged
 MAX_DIVIDEND_FRACTION = 0.25  # a dividend above 25% of price is suspicious
+# SPY's dividend yield has been roughly 1-2.5% a year since 2008.
+MIN_BENCHMARK_YIELD = 0.005
+MAX_BENCHMARK_YIELD = 0.04
 TOLERANCE = 1e-6
 
 
@@ -48,6 +52,9 @@ def check_prices(ticker: str, raw: pd.DataFrame, calendar: pd.DatetimeIndex, tod
     prices = df[["open", "high", "low", "close"]]
 
     # --- Price sanity --------------------------------------------------------
+    n_missing = int(prices.isna().any(axis=1).sum())
+    if n_missing:
+        add("error", "missing_values", f"{n_missing} rows with a missing open/high/low/close")
     if (prices <= 0).any().any():
         add("error", "nonpositive_price", "zero or negative prices found")
     top = df[["open", "close"]].max(axis=1)
@@ -80,11 +87,35 @@ def check_prices(ticker: str, raw: pd.DataFrame, calendar: pd.DatetimeIndex, tod
     return issues
 
 
+def check_benchmark_dividends(raw: pd.DataFrame) -> Issue | None:
+    """Sanity-check the dividend adjustment on the benchmark (SPY).
+
+    Total return (with dividends) minus price return, per year, should be
+    roughly SPY's dividend yield. If not, dividends are missing or wrong.
+    """
+    adj = add_adjusted(raw)
+    years = (raw.index[-1] - raw.index[0]).days / 365.25
+    total_cagr = (adj["adj_close"].iloc[-1] / adj["adj_close"].iloc[0]) ** (1 / years) - 1
+    price_cagr = (raw["close"].iloc[-1] / raw["close"].iloc[0]) ** (1 / years) - 1
+    implied_yield = total_cagr - price_cagr
+    if MIN_BENCHMARK_YIELD <= implied_yield <= MAX_BENCHMARK_YIELD:
+        return None
+    return Issue(
+        BENCHMARK, "error", "benchmark_dividends",
+        f"implied dividend yield {implied_yield:.2%}/yr is outside "
+        f"{MIN_BENCHMARK_YIELD:.1%}-{MAX_BENCHMARK_YIELD:.1%}: dividend data looks wrong",
+    )
+
+
 def check_all(tickers: list[str], today: date) -> pd.DataFrame:
     """Check every cached ticker against SPY's calendar; save and return all issues."""
     spy = store.load_frame(f"prices/{BENCHMARK}")
     calendar = spy.index if spy is not None else pd.DatetimeIndex([])
     issues: list[Issue] = []
+    if spy is not None:
+        benchmark_issue = check_benchmark_dividends(spy)
+        if benchmark_issue:
+            issues.append(benchmark_issue)
     for ticker in tickers:
         raw = store.load_frame(f"prices/{ticker}")
         if raw is not None:

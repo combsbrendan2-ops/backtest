@@ -15,6 +15,18 @@ from bt.data.prices import DownloadError, update_ticker, yahoo_downloader
 REPORT_COLUMNS = ["ticker", "status", "rows", "first_date", "last_date", "message"]
 
 
+def _spy_checked_through(today: date, refresh: bool) -> date | None:
+    """If SPY was already checked today, return its newest cached date.
+
+    This lets a second run on the day after a holiday skip SPY's download too.
+    Returns None (use the default target) if SPY has not been checked today.
+    """
+    log = None if refresh else store.load_frame("spy_checked")
+    if log is not None and log["checked_on"].iloc[0] == today.isoformat():
+        return date.fromisoformat(log["last_date"].iloc[0])
+    return None
+
+
 def pull_all(
     today: date,
     refresh: bool = False,
@@ -37,15 +49,30 @@ def pull_all(
     # SPY first, then the rest without duplicates, keeping their order.
     ordered = [BENCHMARK] + [t for t in dict.fromkeys(tickers) if t != BENCHMARK]
 
-    rows = []
-    for i, ticker in enumerate(ordered, start=1):
+    # SPY first. Its newest date tells us the newest trading day, which is the
+    # freshness target for every other ticker (this handles market holidays).
+    spy, status = update_ticker(
+        BENCHMARK, today, downloader=downloader, refresh=refresh,
+        fresh_through=_spy_checked_through(today, refresh),
+    )
+    newest_day = spy.index[-1].date()
+    store.save_frame(
+        pd.DataFrame({"checked_on": [today.isoformat()], "last_date": [newest_day.isoformat()]}),
+        "spy_checked",
+    )
+    rows = [[BENCHMARK, status, len(spy), spy.index[0].date(), newest_day, ""]]
+
+    for i, ticker in enumerate(ordered[1:], start=2):
         try:
-            df, status = update_ticker(ticker, today, downloader=downloader, refresh=refresh)
+            df, status = update_ticker(
+                ticker, today, downloader=downloader, refresh=refresh, fresh_through=newest_day
+            )
             rows.append([ticker, status, len(df), df.index[0].date(), df.index[-1].date(), ""])
-        except DownloadError as exc:
-            if ticker == BENCHMARK:
-                raise  # without SPY nothing else is meaningful
-            rows.append([ticker, "failed", 0, None, None, str(exc)])
+        except Exception as exc:
+            # Any failure (not just DownloadError) is recorded, never fatal, so
+            # one bad ticker can't lose the report for the other 500.
+            message = str(exc) if isinstance(exc, DownloadError) else f"{type(exc).__name__}: {exc}"
+            rows.append([ticker, "failed", 0, None, None, message])
         if progress:
             progress(f"[{i}/{len(ordered)}] {ticker}: {rows[-1][1]} {rows[-1][5]}")
 

@@ -89,3 +89,24 @@ def test_dividend_sanity():
     df = clean_frame()
     df.loc[DATES[3], "dividends"] = 50.0  # 50% of the price: suspicious
     assert "dividend_sanity" in checks_found(df)
+
+
+def test_missing_values():
+    df = clean_frame()
+    df.loc[DATES[2], "close"] = float("nan")
+    issues = quality.check_prices("AAA", df, DATES, TODAY)
+    assert any(i.check == "missing_values" and i.level == "error" for i in issues)
+
+
+def test_benchmark_dividend_check():
+    """Spec: SPY total return minus price return should be roughly its dividend yield."""
+    days = pd.bdate_range("2020-01-01", "2023-12-31")
+    df = pd.DataFrame(
+        {c: 100.0 for c in ["open", "high", "low", "close", "yahoo_adj_close"]}
+        | {"volume": 1.0, "dividends": 0.0, "splits": 0.0},
+        index=pd.DatetimeIndex(days, name="date"),
+    )
+    assert quality.check_benchmark_dividends(df) is not None  # no dividends at all: suspicious
+    quarter_ends = df.index[df.index.is_quarter_end]
+    df.loc[quarter_ends, "dividends"] = 0.4  # ~1.6%/yr, a realistic SPY yield
+    assert quality.check_benchmark_dividends(df) is None

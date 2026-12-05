@@ -91,3 +91,27 @@ def test_fundamentals_refresh_after_seven_days(data_dir):
     assert calls == ["A"]
     fundamentals.snapshot(["A"], date(2024, 1, 8), info_fn=info_fn)  # 7 days: refresh
     assert calls == ["A", "A"]
+
+
+def test_unexpected_exception_is_reported_not_fatal(data_dir):
+    fakes = Fakes()
+
+    def downloader(ticker, start, end):
+        if ticker == "BAD":
+            raise KeyError("Dividends")  # e.g. Yahoo left out a column
+        return fakes.downloader(ticker, start, end)
+
+    report = pipeline.pull_all(TODAY, tickers=["AAA", "BAD"], **(fakes.kwargs() | {"downloader": downloader}))
+    row = report.set_index("ticker").loc["BAD"]
+    assert row["status"] == "failed" and "KeyError" in row["message"]
+
+
+def test_second_run_after_holiday_makes_no_calls(data_dir):
+    """Jan 12 is a holiday (no rows). Second run the same day must not download."""
+    fakes = Fakes()
+    fakes.prices.history = HISTORY.iloc[:-1]
+    pipeline.pull_all(TODAY, tickers=["AAA"], **fakes.kwargs())
+    fakes.prices.calls.clear()
+    report = pipeline.pull_all(TODAY, tickers=["AAA"], **fakes.kwargs())
+    assert fakes.prices.calls == []
+    assert set(report["status"]) == {"cached"}

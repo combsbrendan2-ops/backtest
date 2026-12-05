@@ -3,8 +3,9 @@
 How the cache works
 -------------------
 * Raw Yahoo data for each ticker is stored at data/prices/<TICKER>.parquet.
-* If the cache already contains the last completed trading day, we do not
-  touch the network at all ("cached").
+* If the cache already contains the newest trading day, we do not touch the
+  network at all ("cached"). The pipeline passes SPY's newest date as
+  `fresh_through`, so market holidays don't trigger useless re-downloads.
 * Otherwise we download only recent days ("updated"), re-downloading a few
   overlapping days as a check. If those overlapping prices changed, Yahoo has
   rescaled the history (usually a new stock split), so we refetch everything
@@ -90,21 +91,31 @@ def update_ticker(
     today: date,
     downloader: Downloader = yahoo_downloader,
     refresh: bool = False,
+    fresh_through: date | None = None,
 ) -> tuple[pd.DataFrame, str]:
     """Bring one ticker's cache up to date. Returns (raw frame, status).
 
     status is "cached" (no download), "updated" (new days appended) or
     "full" (whole history downloaded).
+
+    fresh_through: the newest trading day we expect data for. Defaults to the
+    last weekday before today; the pipeline passes SPY's latest date instead,
+    which correctly handles market holidays.
     """
     name = f"prices/{ticker}"
     cached = None if refresh else store.load_frame(name)
+    if fresh_through is None:
+        fresh_through = last_completed_day(today)
 
     if cached is not None and not cached.empty:
-        if cached.index.max().date() >= last_completed_day(today):
+        if cached.index.max().date() >= fresh_through:
             return cached, "cached"
 
         start = (cached.index.max() - timedelta(days=OVERLAP_DAYS)).date().isoformat()
         new = _download(downloader, ticker, start, today)
+        if new.empty:
+            # Never overwrite good cached history with nothing.
+            raise DownloadError("Update download returned no completed days")
         overlap = cached.index.intersection(new.index)
         old_close = cached.loc[overlap, "close"]
         new_close = new.loc[overlap, "close"]
@@ -131,7 +142,9 @@ def add_adjusted(raw: pd.DataFrame) -> pd.DataFrame:
     Then the adjusted price series behaves as if dividends were reinvested.
     """
     df = raw.copy()
-    prior_close = df["close"].shift(1)
+    # Last known close before each day (ffill skips over any missing closes,
+    # so a gap right before an ex-date can't make us silently drop a dividend).
+    prior_close = df["close"].ffill().shift(1)
     # Per-day ratio: 1 on normal days, (1 - D/C) on ex-dividend days.
     ratio = (1 - df["dividends"] / prior_close).fillna(1.0)
     # Factor for day i = product of ratios of all LATER days.

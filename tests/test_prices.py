@@ -133,3 +133,35 @@ def test_adjusted_matches_yahoo_adj_close(ticker):
     max_diff = (our_returns - yahoo_returns).abs().max()
     print(f"{ticker}: max daily return diff vs Yahoo Adj Close = {max_diff:.2e}")
     assert max_diff < 1e-4
+
+
+# --- Fixes from the final review -------------------------------------------
+
+
+def test_empty_overlap_download_keeps_cache(data_dir):
+    """An empty incremental download must not wipe the cached history."""
+    fake = FakeDownloader(HISTORY)
+    prices.update_ticker("AAA", date(2024, 1, 9), downloader=fake)
+    fake.history = HISTORY.iloc[0:0]  # Yahoo suddenly returns nothing
+    with pytest.raises(prices.DownloadError):
+        prices.update_ticker("AAA", date(2024, 1, 13), downloader=fake)
+    assert len(store.load_frame("prices/AAA")) == 6  # Jan 1-8 still cached
+
+
+def test_fresh_through_avoids_holiday_refetch(data_dir):
+    """Day after a holiday: if SPY's latest day is cached, others are fresh too."""
+    fake = FakeDownloader(HISTORY.iloc[:-1])  # Jan 12 is a 'holiday': no row
+    prices.update_ticker("AAA", date(2024, 1, 13), downloader=fake)
+    fake.calls.clear()
+    _, status = prices.update_ticker(
+        "AAA", date(2024, 1, 13), downloader=fake, fresh_through=date(2024, 1, 11)
+    )
+    assert status == "cached" and fake.calls == []
+
+
+def test_nan_close_before_dividend_still_adjusts():
+    """A missing close right before an ex-date must not drop the dividend."""
+    raw = make_raw(DATES[:4], [100, 100, np.nan, 100], dividends=[0, 0, 0, 1])
+    adj = prices.add_adjusted(raw)
+    # Uses the last known close (100): factor 0.99 applies to days before the ex-date.
+    assert adj["adj_close"].iloc[0] == pytest.approx(99.0)
