@@ -107,3 +107,27 @@ def test_engine_buy_hold_matches_benchmark():
     res = run_backtest(data, strategies.get("spy_buy_hold").weights, costs=NO_COSTS)
     bench = benchmark_returns(data, res.returns.index)
     assert (res.returns - bench).iloc[2:].abs().max() < 1e-12
+
+
+def test_loss_across_missing_price_gap_is_counted():
+    """Holding through days with no price must not erase the move across the gap."""
+    days = pd.bdate_range("2024-01-01", periods=6)
+    c = pd.DataFrame({"A": [100, 100, np.nan, np.nan, 50, 50]}, index=days, dtype=float)
+    data = MarketData.from_panels(c, c, c, c, c * 0 + 1, pd.DataFrame(index=days))
+    res = run_backtest(data, lambda d, p: pd.DataFrame({"A": 1.0}, index=d.dates), freq="M", costs=NO_COSTS)
+    assert res.equity.iloc[-1] == pytest.approx(0.5)
+
+
+def test_missing_open_with_close_still_counts_the_move():
+    days = pd.bdate_range("2024-01-01", periods=4)
+    o = pd.DataFrame({"A": [100, 100, np.nan, 50]}, index=days, dtype=float)
+    c = pd.DataFrame({"A": [100, 100, 50, 50]}, index=days, dtype=float)
+    data = MarketData.from_panels(o, c, c, c, c * 0 + 1, pd.DataFrame(index=days))
+    res = run_backtest(data, lambda d, p: pd.DataFrame({"A": 1.0}, index=d.dates), freq="M", costs=NO_COSTS)
+    assert res.equity.iloc[-1] == pytest.approx(0.5)
+
+
+def test_empty_window_raises_clear_error():
+    flat = {"A": [100] * 4}
+    with pytest.raises(ValueError, match="no trading days"):
+        run_backtest(market(flat, flat), constant({"A": 1.0}), start="2024-02-01", end="2024-01-02")

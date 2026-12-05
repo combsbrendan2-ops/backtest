@@ -84,9 +84,17 @@ def run_backtest(
     targets = weights_fn(visible, params).reindex(index=visible.dates, columns=tickers).fillna(0.0)
 
     days = visible.dates[visible.dates >= start]
-    opens = visible.open.loc[days].to_numpy()
-    closes = visible.close.loc[days].to_numpy()
-    prev_closes = visible.close.shift(1).loc[days].to_numpy()
+    if len(days) == 0:
+        raise ValueError(f"no trading days in window {start.date()} to {end.date()}")
+    # Prices used to VALUE positions. On a day with no price we carry the last
+    # known close forward, so a move across a gap is counted when trading resumes
+    # (instead of silently vanishing). If only the open is missing, use the close.
+    last_close = visible.close.ffill()
+    closes = last_close.loc[days].to_numpy()
+    opens = visible.open.fillna(last_close).loc[days].to_numpy()
+    prev_closes = last_close.shift(1).loc[days].to_numpy()
+    # Prices used to decide if we CAN trade: only a real opening price counts.
+    real_opens = visible.open.loc[days].to_numpy()
     # Rebalance on each period end, plus the first day so we start invested.
     signal_days = set(rebalance_dates(days, freq)) | {days[0]}
 
@@ -109,7 +117,7 @@ def run_backtest(
         cost = 0.0
         if pending is not None:
             target = pending.copy()
-            tradable = ~np.isnan(opens[i])
+            tradable = ~np.isnan(real_opens[i])
             # Can't trade a stock with no price today: keep whatever we hold.
             wants_change = ~tradable & ~np.isclose(target, w)
             blocked += int(wants_change.sum())
