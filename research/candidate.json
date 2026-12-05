@@ -1,0 +1,5 @@
+{
+  "strategy": "trend_filter",
+  "params": {"sma_days": 200},
+  "freq": "M"
+}
