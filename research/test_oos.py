@@ -1,9 +1,12 @@
 """Step 4: run the FROZEN strategy once on the out-of-sample period (2025+).
 
 Refuses to run unless:
-  - research/frozen/freeze.json exists and is committed with no local edits, and
-  - every fingerprinted code file still matches its frozen SHA-256.
+  - research/frozen/freeze.json exists and is committed with no local edits,
+  - every fingerprinted code file is committed and still matches its frozen SHA-256, and
+  - the ticker universe is exactly the one that was frozen.
 Every run is appended to research/frozen/run_log.csv, so re-runs are visible.
+The first run's result (research/results/oos.json) is never overwritten; any
+re-run is saved separately as oos_rerun_<time>.json.
 
     python research/test_oos.py
 """
@@ -18,7 +21,7 @@ from _common import FREEZE, RESULTS, ROOT, RUN_LOG
 from bt.config import TEST_START
 from bt.engine.data import load_market_data
 from bt.engine.metrics import drawdown
-from bt.research import LIMITATIONS, run_window, verdict, verify_hashes
+from bt.research import LIMITATIONS, require_committed, results_path, run_window, verdict, verify_hashes, verify_universe
 
 
 def git(*args: str) -> str:
@@ -38,6 +41,7 @@ if not freeze_commit or git("status", "--porcelain", "--", rel):
 
 manifest = json.loads(FREEZE.read_text())
 verify_hashes(manifest)  # raises if any frozen code file changed
+require_committed(list(manifest["file_hashes"]))  # ...and the frozen code is in git
 
 previous_runs = 0
 if RUN_LOG.exists():
@@ -46,6 +50,7 @@ if RUN_LOG.exists():
           "This run is logged too. Report the FIRST run's result.")
 
 data = load_market_data()
+verify_universe(manifest, data.tickers)  # same tickers as when frozen
 test_end = data.dates[-1].date().isoformat()
 candidate = {"strategy": manifest["strategy"], "params": manifest["params"], "freq": manifest["freq"]}
 out = run_window(data, candidate, TEST_START, test_end)
@@ -76,7 +81,8 @@ report = {
 }
 report["code_sha256"] = " ".join(f"{p}:{h[:12]}" for p, h in manifest["file_hashes"].items())
 RESULTS.parent.mkdir(parents=True, exist_ok=True)
-RESULTS.write_text(json.dumps(report, indent=2, default=float))
+out_path = results_path(RESULTS)  # never overwrites the first run
+out_path.write_text(json.dumps(report, indent=2, default=float))
 
 new_log = not RUN_LOG.exists()
 with RUN_LOG.open("a", newline="") as f:
@@ -88,4 +94,6 @@ with RUN_LOG.open("a", newline="") as f:
 
 print(report["verdict"])
 print(f"\nStrategy CAGR {s['cagr']:.1%}, Sharpe {s['sharpe']:.2f} | SPY CAGR {b['cagr']:.1%}, Sharpe {b['sharpe']:.2f}")
-print(f"Saved {RESULTS.relative_to(ROOT)} (shown on the Results page). Commit it with the run log.")
+print(f"Saved {out_path.relative_to(ROOT)}. Commit it with the run log.")
+if out_path != RESULTS:
+    print(f"This was a re-run. The Results page keeps showing the first run ({RESULTS.relative_to(ROOT)}).")

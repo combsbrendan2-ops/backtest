@@ -10,6 +10,7 @@ test result is meaningless (you have fitted the noise). So:
   4. Test once on 2025+. The test refuses to run if any fingerprint changed.
 """
 import hashlib
+import subprocess
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -21,7 +22,19 @@ from bt.engine.data import MarketData
 from bt.engine.metrics import benchmark_returns, compute_metrics, risk_free_daily
 
 # Engine files whose behavior the result depends on (the strategy file is added per run).
-ENGINE_FILES = ["bt/engine/backtest.py", "bt/engine/data.py", "bt/engine/metrics.py", "bt/data/prices.py"]
+# Every file whose contents can change a backtest result. All are fingerprinted
+# at freeze time; editing any of them afterwards blocks the out-of-sample test.
+ENGINE_FILES = [
+    "bt/config.py",               # dates, tickers, cost-free settings, macro lags
+    "bt/engine/backtest.py",
+    "bt/engine/data.py",
+    "bt/engine/metrics.py",
+    "bt/data/prices.py",          # dividend adjustment
+    "bt/data/quality.py",         # which tickers get excluded
+    "bt/data/universe.py",        # which tickers exist
+    "bt/research.py",             # the protocol itself
+    "bt/strategies/__init__.py",  # strategy registry
+]
 SENSITIVITY_MULTIPLIERS = [0.5, 0.75, 1.0, 1.25, 1.5]
 COST_SCENARIOS = [("Default (5 + 5 bps)", 1), ("2x costs", 2), ("5x costs", 5)]
 
@@ -106,6 +119,7 @@ def freeze(data: MarketData, candidate: dict, path: Path, train_start: str = TRA
         "train_end": train_end,
         "frozen_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "file_hashes": file_hashes([strategy_file(candidate["strategy"]), *ENGINE_FILES]),
+        "tickers": data.tickers,  # the exact universe; the test must use the same one
         "train_metrics": train["metrics"],
         "robustness": {
             "sensitivity": sensitivity(data, full, train_start, train_end),
@@ -123,6 +137,39 @@ def verify_hashes(manifest: dict) -> None:
     changed = [p for p, h in manifest["file_hashes"].items() if current[p] != h]
     if changed:
         raise FreezeViolation(f"Code changed after freezing: {', '.join(changed)}. The test cannot run.")
+
+
+def require_committed(paths: list[str], git_status=None) -> None:
+    """Raise FreezeViolation if any of `paths` has uncommitted changes.
+
+    Hashes alone can't prove the frozen code is in git history; this does.
+    `git_status` is injectable for tests; by default it runs `git status`.
+    """
+    if git_status is None:
+        def git_status(ps):
+            out = subprocess.run(["git", "status", "--porcelain", "--", *ps], cwd=REPO_ROOT, capture_output=True, text=True, check=True)
+            return out.stdout
+    dirty = git_status(paths).strip()
+    if dirty:
+        raise FreezeViolation(f"Frozen files have uncommitted changes. Commit them first:\n{dirty}")
+
+
+def verify_universe(manifest: dict, current_tickers: list[str]) -> None:
+    """Raise FreezeViolation if the tickers differ from the ones frozen."""
+    frozen = set(manifest["tickers"])
+    added, removed = sorted(set(current_tickers) - frozen), sorted(frozen - set(current_tickers))
+    if added or removed:
+        raise FreezeViolation(f"The universe changed after freezing (added {added}, removed {removed}). The test cannot run.")
+
+
+def results_path(first: Path) -> Path:
+    """Where to save a test result. The first run's file is never overwritten:
+    any later run goes to a separate oos_rerun_<time>.json next to it."""
+    first = Path(first)
+    if not first.exists():
+        return first
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
+    return first.with_name(f"oos_rerun_{stamp}.json")
 
 
 def verdict(strategy: dict, benchmark: dict, n_days: int) -> str:

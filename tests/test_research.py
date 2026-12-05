@@ -51,3 +51,29 @@ def test_verdict_is_honest(s_cagr, s_sharpe, word):
     text = research.verdict({"cagr": s_cagr, "sharpe": s_sharpe}, {"cagr": 0.10, "sharpe": 0.8}, n_days=480)
     assert word in text
     assert "not enough" in text  # under ~2 years is never called proof
+
+
+def test_freeze_fingerprints_config_and_protocol_code(tmp_path):
+    manifest = research.freeze(DATA, CANDIDATE, tmp_path / "f.json", **WINDOW)
+    for f in ["bt/config.py", "bt/research.py", "bt/strategies/__init__.py", "bt/data/quality.py", "bt/data/universe.py"]:
+        assert f in manifest["file_hashes"]
+    assert manifest["tickers"] == DATA.tickers
+
+
+def test_uncommitted_frozen_files_are_refused():
+    with pytest.raises(research.FreezeViolation, match="uncommitted"):
+        research.require_committed(["bt/engine/backtest.py"], git_status=lambda paths: " M bt/engine/backtest.py")
+    research.require_committed(["bt/engine/backtest.py"], git_status=lambda paths: "")  # clean: ok
+
+
+def test_universe_change_after_freeze_is_refused():
+    with pytest.raises(research.FreezeViolation, match="universe"):
+        research.verify_universe({"tickers": ["SPY", "AAA"]}, ["SPY", "AAA", "NEW"])
+
+
+def test_rerun_never_overwrites_first_result(tmp_path):
+    first = tmp_path / "oos.json"
+    assert research.results_path(first) == first
+    first.write_text("{}")
+    second = research.results_path(first)
+    assert second != first and second.name.startswith("oos_rerun_")
