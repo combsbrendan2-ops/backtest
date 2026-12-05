@@ -31,7 +31,7 @@ def checks_found(df, calendar=DATES, today=TODAY) -> set[str]:
 
 
 def test_clean_frame_has_no_issues():
-    assert checks_found(clean_frame()) == set()
+    assert checks_found(clean_frame()) - {"short_history"} == set()
 
 
 def test_future_dates():
@@ -110,3 +110,10 @@ def test_benchmark_dividend_check():
     quarter_ends = df.index[df.index.is_quarter_end]
     df.loc[quarter_ends, "dividends"] = 0.4  # ~1.6%/yr, a realistic SPY yield
     assert quality.check_benchmark_dividends(df) is None
+
+
+def test_short_history():
+    """A ticker with under a year of data (e.g. TECH: Yahoo had 1 row) is flagged."""
+    issues = quality.check_prices("AAA", clean_frame(), DATES, TODAY)
+    short = [i for i in issues if i.check == "short_history"]
+    assert short and short[0].level == "warn"

@@ -95,8 +95,8 @@ def update_ticker(
 ) -> tuple[pd.DataFrame, str]:
     """Bring one ticker's cache up to date. Returns (raw frame, status).
 
-    status is "cached" (no download), "updated" (new days appended) or
-    "full" (whole history downloaded).
+    status is "cached" (no download), "updated" (new days appended),
+    "no_new_data" (downloaded, nothing newer) or "full" (whole history).
 
     fresh_through: the newest trading day we expect data for. Defaults to the
     last weekday before today; the pipeline passes SPY's latest date instead,
@@ -122,6 +122,8 @@ def update_ticker(
         history_changed = ((new_close / old_close - 1).abs() > OVERLAP_TOLERANCE).any()
 
         if not history_changed:
+            if new.index.max() <= cached.index.max():
+                return cached, "no_new_data"  # Yahoo has nothing newer yet
             combined = pd.concat([cached[cached.index < new.index.min()], new])
             store.save_frame(combined, name)
             return combined, "updated"

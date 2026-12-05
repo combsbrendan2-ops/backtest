@@ -165,3 +165,10 @@ def test_nan_close_before_dividend_still_adjusts():
     adj = prices.add_adjusted(raw)
     # Uses the last known close (100): factor 0.99 applies to days before the ex-date.
     assert adj["adj_close"].iloc[0] == pytest.approx(99.0)
+
+
+def test_update_with_nothing_new_says_so(data_dir):
+    fake = FakeDownloader(HISTORY.iloc[:6])  # Yahoo stops at Jan 8
+    prices.update_ticker("AAA", date(2024, 1, 9), downloader=fake)
+    _, status = prices.update_ticker("AAA", date(2024, 1, 13), downloader=fake)
+    assert status == "no_new_data"

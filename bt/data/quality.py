@@ -20,6 +20,7 @@ MAX_DIVIDEND_FRACTION = 0.25  # a dividend above 25% of price is suspicious
 MIN_BENCHMARK_YIELD = 0.005
 MAX_BENCHMARK_YIELD = 0.04
 TOLERANCE = 1e-6
+MIN_HISTORY_DAYS = 252  # less than a year of data is worth knowing about
 
 
 @dataclass
@@ -62,6 +63,9 @@ def check_prices(ticker: str, raw: pd.DataFrame, calendar: pd.DatetimeIndex, tod
     bad_ohlc = (df["high"] < top * (1 - TOLERANCE)) | (df["low"] > bottom * (1 + TOLERANCE))
     if bad_ohlc.any():
         add("warn", "ohlc_inconsistent", f"{bad_ohlc.sum()} rows where high/low do not contain open/close")
+
+    if len(df) < MIN_HISTORY_DAYS:
+        add("warn", "short_history", f"only {len(df)} trading days of data")
 
     # --- Missing trading days -----------------------------------------------
     if len(df):
